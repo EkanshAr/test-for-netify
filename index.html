@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+   <refs/heads/main>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mini Golf Game</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #87CEEB, #98FB98);
+            font-family: Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .game-container {
+            text-align: center;
+            background: white;
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+        }
+
+        canvas {
+            border: 3px solid #2c3e50;
+            border-radius: 10px;
+            background: #228B22;
+            cursor: crosshair;
+        }
+
+        .ui {
+            margin: 15px 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 18px;
+            font-weight: bold;
+        }
+
+        .score-info {
+            color: #2c3e50;
+        }
+
+        .power-bar {
+            width: 200px;
+            height: 20px;
+            border: 2px solid #2c3e50;
+            border-radius: 10px;
+            background: #ecf0f1;
+            overflow: hidden;
+        }
+
+        .power-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #27ae60, #f1c40f, #e74c3c);
+            transition: width 0.1s;
+        }
+
+        .instructions {
+            margin-top: 15px;
+            color: #7f8c8d;
+            font-size: 14px;
+        }
+
+        .reset-btn {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            margin-left: 10px;
+        }
+
+        .reset-btn:hover {
+            background: #2980b9;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="game-container">
+        <h1>🏌️ Mini Golf Game</h1>
+
+        <div class="ui">
+            <div class="score-info">
+                <span>Strokes: <span id="strokes">0</span></span>
+                <span style="margin-left: 20px;">Best Score: <span id="bestScore">--</span></span>
+            </div>
+            <div>
+                <span>Power: </span>
+                <div class="power-bar">
+                    <div class="power-fill" id="powerFill"></div>
+                </div>
+                <button class="reset-btn" onclick="resetGame()">Reset</button>
+            </div>
+        </div>
+
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+        <div class="instructions">
+            Click and drag from the ball to aim and set power. Release to shoot!
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const strokesElement = document.getElementById('strokes');
+        const bestScoreElement = document.getElementById('bestScore');
+        const powerFillElement = document.getElementById('powerFill');
+
+        // Game state
+        let gameState = {
+            ball: { x: 100, y: 500, vx: 0, vy: 0, radius: 8 },
+            hole: { x: 700, y: 100, radius: 20 },
+            strokes: 0,
+            bestScore: localStorage.getItem('golfBestScore') || null,
+            isAiming: false,
+            aimStart: { x: 0, y: 0 },
+            aimEnd: { x: 0, y: 0 },
+            gameWon: false
+        };
+
+        // Obstacles
+        const obstacles = [
+            // Rectangular obstacles
+            { type: 'rect', x: 200, y: 300, width: 100, height: 20 },
+            { type: 'rect', x: 400, y: 200, width: 20, height: 150 },
+            { type: 'rect', x: 500, y: 400, width: 150, height: 20 },
+            { type: 'rect', x: 300, y: 100, width: 80, height: 20 },
+
+            // Circular obstacles
+            { type: 'circle', x: 350, y: 450, radius: 25 },
+            { type: 'circle', x: 600, y: 300, radius: 30 },
+            { type: 'circle', x: 250, y: 150, radius: 20 }
+        ];
+
+        // Physics constants
+        const FRICTION = 0.98;
+        const MIN_VELOCITY = 0.1;
+        const MAX_POWER = 15;
+
+        function drawBall() {
+            ctx.beginPath();
+            ctx.arc(gameState.ball.x, gameState.ball.y, gameState.ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = 'white';
+            ctx.fill();
+            ctx.strokeStyle = '#2c3e50';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Add dimples to make it look more like a golf ball
+            ctx.fillStyle = '#bdc3c7';
+            for (let i = 0; i < 8; i++) {
+                const angle = (i / 8) * Math.PI * 2;
+                const x = gameState.ball.x + Math.cos(angle) * 3;
+                const y = gameState.ball.y + Math.sin(angle) * 3;
+                ctx.beginPath();
+                ctx.arc(x, y, 1, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function drawHole() {
+            // Hole
+            ctx.beginPath();
+            ctx.arc(gameState.hole.x, gameState.hole.y, gameState.hole.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fill();
+            ctx.strokeStyle = '#34495e';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // Flag pole
+            ctx.beginPath();
+            ctx.moveTo(gameState.hole.x + 15, gameState.hole.y - 5);
+            ctx.lineTo(gameState.hole.x + 15, gameState.hole.y - 60);
+            ctx.strokeStyle = '#8B4513';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // Flag
+            ctx.beginPath();
+            ctx.moveTo(gameState.hole.x + 15, gameState.hole.y - 60);
+            ctx.lineTo(gameState.hole.x + 45, gameState.hole.y - 45);
+            ctx.lineTo(gameState.hole.x + 15, gameState.hole.y - 30);
+            ctx.fillStyle = '#e74c3c';
+            ctx.fill();
+        }
+
+        function drawObstacles() {
+            obstacles.forEach(obstacle => {
+                ctx.fillStyle = '#8B4513';
+                ctx.strokeStyle = '#654321';
+                ctx.lineWidth = 2;
+
+                if (obstacle.type === 'rect') {
+                    ctx.fillRect(obstacle.x, obstacle.y, obstacle.width, obstacle.height);
+                    ctx.strokeRect(obstacle.x, obstacle.y, obstacle.width, obstacle.height);
+                } else if (obstacle.type === 'circle') {
+                    ctx.beginPath();
+                    ctx.arc(obstacle.x, obstacle.y, obstacle.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                }
+            });
+        }
+
+        function drawAimLine() {
+            if (gameState.isAiming) {
+                const dx = gameState.aimEnd.x - gameState.aimStart.x;
+                const dy = gameState.aimEnd.y - gameState.aimStart.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                const power = Math.min(distance / 10, MAX_POWER);
+
+                // Aim line
+                ctx.beginPath();
+                ctx.moveTo(gameState.aimStart.x, gameState.aimStart.y);
+                ctx.lineTo(gameState.aimEnd.x, gameState.aimEnd.y);
+                ctx.strokeStyle = '#e74c3c';
+                ctx.lineWidth = 3;
+                ctx.setLineDash([5, 5]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                // Power indicator
+                const powerPercent = (power / MAX_POWER) * 100;
+                powerFillElement.style.width = powerPercent + '%';
+
+                // Trajectory preview (dotted line)
+                ctx.beginPath();
+                ctx.strokeStyle = '#f39c12';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([3, 3]);
+                const trajectoryLength = 100;
+                const trajectoryX = gameState.ball.x - (dx / distance) * trajectoryLength;
+                const trajectoryY = gameState.ball.y - (dy / distance) * trajectoryLength;
+                ctx.moveTo(gameState.ball.x, gameState.ball.y);
+                ctx.lineTo(trajectoryX, trajectoryY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            } else {
+                powerFillElement.style.width = '0%';
+            }
+        }
+
+        function checkCollisions() {
+            const ball = gameState.ball;
+
+            // Wall collisions
+            if (ball.x - ball.radius <= 0 || ball.x + ball.radius >= canvas.width) {
+                ball.vx = -ball.vx * 0.8;
+                ball.x = Math.max(ball.radius, Math.min(canvas.width - ball.radius, ball.x));
+            }
+            if (ball.y - ball.radius <= 0 || ball.y + ball.radius >= canvas.height) {
+                ball.vy = -ball.vy * 0.8;
+                ball.y = Math.max(ball.radius, Math.min(canvas.height - ball.radius, ball.y));
+            }
+
+            // Obstacle collisions
+            obstacles.forEach(obstacle => {
+                if (obstacle.type === 'rect') {
+                    if (ball.x + ball.radius > obstacle.x &&
+                        ball.x - ball.radius < obstacle.x + obstacle.width &&
+                        ball.y + ball.radius > obstacle.y &&
+                        ball.y - ball.radius < obstacle.y + obstacle.height) {
+
+                        // Determine collision side and bounce
+                        const overlapX = Math.min(ball.x + ball.radius - obstacle.x,
+                            obstacle.x + obstacle.width - (ball.x - ball.radius));
+                        const overlapY = Math.min(ball.y + ball.radius - obstacle.y,
+                            obstacle.y + obstacle.height - (ball.y - ball.radius));
+
+                        if (overlapX < overlapY) {
+                            ball.vx = -ball.vx * 0.8;
+                        } else {
+                            ball.vy = -ball.vy * 0.8;
+                        }
+                    }
+                } else if (obstacle.type === 'circle') {
+                    const dx = ball.x - obstacle.x;
+                    const dy = ball.y - obstacle.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+
+                    if (distance < ball.radius + obstacle.radius) {
+                        // Normalize collision vector
+                        const nx = dx / distance;
+                        const ny = dy / distance;
+
+                        // Reflect velocity
+                        const dot = ball.vx * nx + ball.vy * ny;
+                        ball.vx = (ball.vx - 2 * dot * nx) * 0.8;
+                        ball.vy = (ball.vy - 2 * dot * ny) * 0.8;
+
+                        // Separate balls
+                        const overlap = ball.radius + obstacle.radius - distance;
+                        ball.x += nx * overlap;
+                        ball.y += ny * overlap;
+                    }
+                }
+            });
+
+            // Hole collision (win condition)
+            const holeDistance = Math.sqrt(
+                Math.pow(ball.x - gameState.hole.x, 2) +
+                Math.pow(ball.y - gameState.hole.y, 2)
+            );
+
+            if (holeDistance < gameState.hole.radius - ball.radius) {
+                gameState.gameWon = true;
+                ball.vx = 0;
+                ball.vy = 0;
+
+                // Update best score
+                if (!gameState.bestScore || gameState.strokes < gameState.bestScore) {
+                    gameState.bestScore = gameState.strokes;
+                    localStorage.setItem('golfBestScore', gameState.bestScore);
+                    bestScoreElement.textContent = gameState.bestScore;
+                }
+            }
+        }
+
+        function updatePhysics() {
+            if (Math.abs(gameState.ball.vx) > MIN_VELOCITY || Math.abs(gameState.ball.vy) > MIN_VELOCITY) {
+                gameState.ball.x += gameState.ball.vx;
+                gameState.ball.y += gameState.ball.vy;
+
+                gameState.ball.vx *= FRICTION;
+                gameState.ball.vy *= FRICTION;
+
+                checkCollisions();
+            } else {
+                gameState.ball.vx = 0;
+                gameState.ball.vy = 0;
+            }
+        }
+
+        function draw() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw game elements
+            drawHole();
+            drawObstacles();
+            drawBall();
+            drawAimLine();
+
+            // Draw win message
+            if (gameState.gameWon) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                ctx.fillStyle = 'white';
+                ctx.font = 'bold 48px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('HOLE IN ' + gameState.strokes + '!', canvas.width / 2, canvas.height / 2);
+
+                ctx.font = '24px Arial';
+                ctx.fillText('Click Reset to play again', canvas.width / 2, canvas.height / 2 + 50);
+            }
+        }
+
+        function gameLoop() {
+            updatePhysics();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Event listeners
+        canvas.addEventListener('mousedown', (e) => {
+            if (gameState.gameWon || gameState.ball.vx !== 0 || gameState.ball.vy !== 0) return;
+
+            const rect = canvas.getBoundingClientRect();
+            gameState.isAiming = true;
+            gameState.aimStart.x = gameState.ball.x;
+            gameState.aimStart.y = gameState.ball.y;
+            gameState.aimEnd.x = e.clientX - rect.left;
+            gameState.aimEnd.y = e.clientY - rect.top;
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!gameState.isAiming) return;
+
+            const rect = canvas.getBoundingClientRect();
+            gameState.aimEnd.x = e.clientX - rect.left;
+            gameState.aimEnd.y = e.clientY - rect.top;
+        });
+
+        canvas.addEventListener('mouseup', (e) => {
+            if (!gameState.isAiming) return;
+
+            gameState.isAiming = false;
+
+            const dx = gameState.aimEnd.x - gameState.aimStart.x;
+            const dy = gameState.aimEnd.y - gameState.aimStart.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            const power = Math.min(distance / 10, MAX_POWER);
+
+            if (power > 0.5) {
+                gameState.ball.vx = -(dx / distance) * power;
+                gameState.ball.vy = -(dy / distance) * power;
+                gameState.strokes++;
+                strokesElement.textContent = gameState.strokes;
+            }
+        });
+
+        function resetGame() {
+            gameState.ball.x = 100;
+            gameState.ball.y = 500;
+            gameState.ball.vx = 0;
+            gameState.ball.vy = 0;
+            gameState.strokes = 0;
+            gameState.gameWon = false;
+            gameState.isAiming = false;
+            strokesElement.textContent = '0';
+        }
+
+        // Initialize game
+        if (gameState.bestScore) {
+            bestScoreElement.textContent = gameState.bestScore;
+        }
+
+        gameLoop();
+    </script>
+</body>
+
+</html>
